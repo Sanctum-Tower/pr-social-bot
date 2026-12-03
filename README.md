@@ -1,133 +1,149 @@
-# PR.Social Follow Automation Bot
+# PR.Social Automation Bot
 
-Script automation untuk mengerjakan tugas **Follow Instagram** dan **Follow TikTok** di [https://pr.social](https://pr.social) menggunakan **Python**, **Playwright (venv)**, dan **Chrome DevTools Protocol (CDP)**.
+Script automation untuk mengerjakan tugas di [https://pr.social](https://pr.social) menggunakan **Python**, **Playwright (`venv`)**, dan **Chrome DevTools Protocol (CDP)**:
+
+- **OK.ru (`ok.ru`)** — Follow/Join & Like (`Class!`) — *prioritas utama di mode default*
+- **Instagram** — Follow akun
+- **TikTok** — Follow akun (mendukung verifikasi otomatis maupun unggah bukti screenshot otomatis)
+- **2 Mode Kecepatan** — `--speed fast` (cepat & stabil) dan `--speed turbo` (kecepatan maksimal)
+
+> **Catatan Privasi:** Tidak ada password, cookie, atau token yang disimpan di repositori ini. Sesi login browser tersimpan secara lokal di folder `chrome_profile/` pada perangkat masing-masing pengguna (otomatis diabaikan oleh `.gitignore`).
+
+---
 
 ## Struktur File
 
 - `bot.py` — Script utama automation.
-- `start_chrome.bat` — Membuka Google Chrome dengan mode DevTools (`--remote-debugging-port=9222`) dan profil khusus `chrome_profile`.
-- `setup.ps1` — Script otomatis untuk membuat `.venv` dan memasang dependensi.
-- `requirements.txt` — Daftar dependensi Python (`playwright>=1.50.0`).
-- `debug_logs/` — Menyimpan screenshot otomatis & potongan HTML saat terjadi kendala atau bukti follow.
+- `setup.bat` / `setup.ps1` — Instalasi otomatis `.venv` dan dependensi Python di Windows.
+- `start_chrome.bat` / `start_chrome.sh` — Membuka Chrome dengan mode DevTools (`--remote-debugging-port=9222`) dan profil terpisah `chrome_profile/`.
+- `run.bat` — Launcher menu interaktif klik 2x untuk Windows.
+- `requirements.txt` — Daftar dependensi (`playwright>=1.50.0`).
+- `debug_logs/` — Dibuat otomatis saat bot berjalan untuk menyimpan screenshot debug / bukti follow.
 
 ---
 
 ## Prasyarat
 
-1. **Google Chrome** terpasang di Windows.
-2. **Python 3.10+** terpasang (disarankan 3.12 / 3.13 jika wheel Playwright belum tersedia di versi Python yang lebih baru).
+1. **Google Chrome** (atau Chromium di Linux).
+2. **Python 3.10+** (disarankan Python **3.12 / 3.13**; pastikan mencentang *"Add Python to PATH"* saat instalasi di Windows).
 
 ---
 
-## 1. Instalasi Awal (Cukup Sekali)
+## 1. Unduh Repositori
 
-Buka **PowerShell**, lalu jalankan:
-
-```powershell
-cd "C:\Users\Handy Setiawan\pr_social_bot"
-python -m venv .venv
-.\.venv\Scripts\pip.exe install -r requirements.txt
+### Cara 1 — Menggunakan Git
+```bash
+git clone https://github.com/harlesshann/pr-social-bot.git
+cd pr-social-bot
 ```
 
-Atau jalankan script setup langsung:
-
-```powershell
-cd "C:\Users\Handy Setiawan\pr_social_bot"
-.\setup.ps1
-```
+### Cara 2 — Tanpa Git (Download ZIP)
+1. Buka halaman repositori ini di GitHub.
+2. Klik tombol hijau **`<> Code`** -> **`Download ZIP`**.
+3. Ekstrak file ZIP ke folder pilihanmu (misal `D:\pr-social-bot`).
 
 ---
 
-## 2. Persiapan Browser & Login (Cukup Sekali per Akun)
+## 2. Quick Start Windows (Klik 2x Tanpa Terminal)
 
-1. Klik dua kali **`start_chrome.bat`** (atau jalankan `.\start_chrome.bat` di PowerShell).
-2. Di jendela Chrome yang baru terbuka, login ke semua akun berikut:
+1. **Instalasi awal (cukup sekali):** klik 2x **`setup.bat`** dan tunggu hingga selesai.
+2. **Buka Chrome & Login (cukup sekali per akun):** klik 2x **`start_chrome.bat`**, lalu login di jendela Chrome tersebut ke:
    - `https://pr.social`
+   - `https://ok.ru`
    - `https://www.instagram.com`
    - `https://www.tiktok.com`
-   - `https://ok.ru`
-3. Biarkan jendela Chrome tersebut tetap terbuka. Sesi login tersimpan otomatis di folder `chrome_profile`, sehingga lain kali tidak perlu login ulang.
+   *(Cukup login pada jaringan yang sudah kamu tautkan di `pr.social`, lalu biarkan jendela Chrome tetap terbuka.)*
+3. **Jalankan bot:** klik 2x **`run.bat`**, pilih jaringan dan kecepatan (`fast` atau `turbo`).
 
 ---
 
-## 3. Cara Menjalankan Bot
+## 3. Cara Menjalankan via Terminal
 
-### Cara A — Langsung lewat Python milik `.venv` (paling praktis)
+### Windows (PowerShell)
 
 ```powershell
-cd "C:\Users\Handy Setiawan\pr_social_bot"
+# 1. Instalasi awal (cukup sekali)
+python -m venv .venv
+.\.venv\Scripts\pip.exe install -r requirements.txt
 
-# Jalankan Instagram + TikTok sekaligus (default)
+# 2. Buka Chrome mode DevTools, lalu login ke akun-akun yang digunakan
+.\start_chrome.bat
+
+# 3. Jalankan bot
 .\.venv\Scripts\python.exe bot.py
 ```
 
-### Cara B — Aktifkan `.venv` terlebih dahulu
+### macOS / Linux
 
-```powershell
-cd "C:\Users\Handy Setiawan\pr_social_bot"
-.\.venv\Scripts\Activate.ps1
-python bot.py
+```bash
+# 1. Instalasi awal (cukup sekali)
+python3 -m venv .venv
+./.venv/bin/pip install -r requirements.txt
+chmod +x start_chrome.sh
+
+# 2. Buka Chrome mode DevTools, lalu login ke akun-akun yang digunakan
+./start_chrome.sh
+
+# 3. Jalankan bot
+./.venv/bin/python bot.py
 ```
-
-Jika berhasil aktif, awal baris PowerShell akan berubah menjadi `(.venv) PS C:\Users\Handy Setiawan\pr_social_bot>`. Untuk keluar dari `.venv`, ketik `deactivate`.
 
 ---
 
 ## 4. Opsi Perintah (CLI)
 
-| Perintah | Fungsi |
+| Perintah (Windows) | Fungsi |
 | :--- | :--- |
-| `.\.venv\Scripts\python.exe bot.py` | Mode default **`fast`** + prioritas **OK.ru (Follow & Like)**, lalu otomatis lanjut ke **Instagram (Follow)** dan **TikTok (Follow)** jika sudah linked. |
+| `.\.venv\Scripts\python.exe bot.py` | Mode default **`fast`** + prioritas **OK.ru (Follow & Like)**, lalu otomatis lanjut ke **Instagram (Follow)** dan **TikTok (Follow)** yang sudah linked. |
 | `.\.venv\Scripts\python.exe bot.py --speed fast` | Mode **`fast`** (cepat & stabil: jeda klik `0.1–0.25 dtk`, jeda antar tugas `1–2 dtk`). |
 | `.\.venv\Scripts\python.exe bot.py --speed turbo` | Mode **`turbo`** (kecepatan maksimal: jeda klik `0.03–0.09 dtk`, jeda antar tugas `0.2–0.5 dtk`). |
-| `.\.venv\Scripts\python.exe bot.py --network instagram` | Khusus tugas Follow **Instagram** saja. |
-| `.\.venv\Scripts\python.exe bot.py --network tiktok` | Khusus tugas Follow **TikTok** saja. |
 | `.\.venv\Scripts\python.exe bot.py --network ok` | Khusus tugas **Follow/Join & Like OK.ru** saja. |
+| `.\.venv\Scripts\python.exe bot.py --network instagram` | Khusus tugas **Follow Instagram** saja. |
+| `.\.venv\Scripts\python.exe bot.py --network tiktok` | Khusus tugas **Follow TikTok** saja. |
 | `.\.venv\Scripts\python.exe bot.py --max-tasks 20` | Berhenti otomatis setelah menyelesaikan 20 tugas. |
 | `.\.venv\Scripts\python.exe bot.py --delay-min 5 --delay-max 10` | Override jeda acak antar tugas dalam detik (bila tidak diisi, mengikuti `--speed`). |
 | `.\.venv\Scripts\python.exe bot.py --cooldown-wait 60` | Mengatur jeda cek ulang saat muncul cooldown `pr.social` (default: `45` detik). |
-| `.\.venv\Scripts\python.exe bot.py --keep-tabs` | Tidak menutup tab Instagram/TikTok setelah follow. |
+| `.\.venv\Scripts\python.exe bot.py --keep-tabs` | Tidak menutup tab target setelah aksi selesai. |
 | `.\.venv\Scripts\python.exe bot.py --cdp http://127.0.0.1:9222` | Mengubah alamat endpoint Chrome DevTools. |
 | `.\.venv\Scripts\python.exe bot.py --inspect` | Mencetak daftar tombol/link & HTML panel `pr.social` untuk debugging. |
+
+*(Di macOS/Linux, ganti `.\.venv\Scripts\python.exe` dengan `./.venv/bin/python`.)*
 
 ---
 
 ## 5. Cara Stop Paksa Bot
 
-1. **Di PowerShell tempat bot berjalan:** tekan **`Ctrl + C`** (bot langsung berhenti).
-2. **Jika terminal macet / tidak merespons:** buka PowerShell baru lalu jalankan:
+1. **Di jendela terminal/CMD tempat bot berjalan:** tekan **`Ctrl + C`** (bot langsung berhenti).
+2. **Jika terminal macet (Windows):** buka PowerShell baru lalu jalankan:
    ```powershell
    taskkill /F /IM python.exe
    ```
-3. **Jika ada tugas tersisa di banner hitam `Task in progress` pada website:** klik **`Continue`** -> **`Cancel task`** -> **`Yes, cancel it`**.
+3. **Jika ada tugas tersisa di banner `Task in progress` pada website:** klik **`Continue`** -> **`Cancel task`** -> **`Yes, cancel it`**.
 
 ---
 
 ## 6. Alur Kerja Otomatis Bot
 
 1. Menghubungkan Playwright ke Chrome via DevTools (`http://127.0.0.1:9222`).
-2. Membuka `https://pr.social` -> klik **`Tasks`** di sidebar -> menyaring jaringan (`All networks` / `Instagram` / `TikTok`) dan tipe `Follow`.
-3. Jika ada tugas menggantung di banner `Task in progress`:
-   - Tugas `Follow` -> klik **`Continue`** untuk dilanjutkan.
-   - Tugas non-follow (`Like`) -> otomatis dibatalkan (`Cancel` -> `Yes, cancel it`).
-4. Klik **`Start · $...`** -> klik icon panah pada kotak **`Open the profile and follow it`**.
-5. Di tab Instagram / TikTok yang terbuka -> klik **`Follow`** -> tunggu konfirmasi `Following` -> simpan screenshot bukti otomatis (untuk tugas yang meminta `Add a screenshot`) -> tutup tab.
-6. Kembali ke `pr.social` -> klik **`Check my follow`** (atau unggah screenshot bukti + kirim) -> klik **`Next task`**.
-7. Berulang otomatis hingga semua tugas selesai atau mencapai `--max-tasks`.
+2. Membuka `https://pr.social` -> klik **`Tasks`** di sidebar -> mengabaikan jaringan yang masih terkunci (`LINK AN ACCOUNT TO OPEN`).
+3. Memprioritaskan jaringan **OK.ru** terlebih dahulu pada mode default (`--network all`), lalu beralih otomatis ke **Instagram** / **TikTok** yang sudah ditautkan saat kosong atau cooldown.
+4. Klik **`Start · $...`** -> klik icon panah pada kotak instruksi -> otomatis melakukan **Follow/Join** atau **Like (`Class!`)** pada tab target.
+5. Jika halaman target tidak ada (`This page does not exist on OK`), bot otomatis klik **`Link does not work`** -> **`Report the link`** dan langsung melanjutkan ke tugas berikutnya.
+6. Kembali ke `pr.social` -> klik **`Check my follow`** / **`Check my like`** (atau mengunggah screenshot bukti otomatis bila diminta) -> klik **`Next task`** dan berulang hingga selesai.
 
 ---
 
 ## 7. Troubleshooting
 
 - **`Gagal terhubung ke Chrome DevTools (http://127.0.0.1:9222)`**
-  Pastikan Chrome sudah dibuka menggunakan `start_chrome.bat`, bukan shortcut Chrome biasa.
-- **`Activate.ps1 cannot be loaded because running scripts is disabled`**
-  Gunakan Cara A (`.\.venv\Scripts\python.exe bot.py`) tanpa perlu aktivasi `Activate.ps1`.
+  Pastikan Chrome dibuka melalui `start_chrome.bat` / `start_chrome.sh`, bukan shortcut Chrome biasa.
+- **`Activate.ps1` atau `setup.ps1` diblokir `ExecutionPolicy` di Windows**
+  Gunakan **`setup.bat`** dan **`run.bat`** (atau jalankan langsung `.\.venv\Scripts\python.exe bot.py`).
 - **Instagram muncul popup `Try Again Later` (action block)**
-  Akun Instagram sedang dibatasi sementara oleh Instagram karena terlalu sering follow. Istirahatkan akun IG beberapa jam, naikkan jeda (`--delay-min 10 --delay-max 20`), atau jalankan khusus TikTok dengan `--network tiktok`.
+  Akun Instagram sedang dibatasi sementara oleh Instagram. Istirahatkan akun beberapa jam, atau tambahkan jeda (`--delay-min 8 --delay-max 15`), atau jalankan khusus OK.ru (`--network ok`).
 - **`Your follows are being checked` atau `Hourly limit reached: 50`**
-  Batas normal dari `pr.social`. Pada mode default (`--network all`), bot otomatis beralih ke TikTok atau menunggu cooldown selesai tanpa berhenti.
-- **`This site can't be reached` / `ERR_NAME_RESOLVED` saat membuka TikTok/Instagram**
-  Periksa koneksi internet atau aktifkan *Secure DNS* (`1.1.1.1` Cloudflare / `8.8.8.8` Google) di `Chrome Settings -> Privacy and security -> Security`.
-- **Cek penyebab error terakhir**
-  Lihat gambar dan file HTML terbaru di folder `debug_logs/`.
+  Batas wajar dari `pr.social`. Pada mode default (`--network all`), bot otomatis berpindah ke jaringan lain yang tersedia atau menunggu hingga cooldown selesai.
+- **`This site can't be reached` / `ERR_NAME_RESOLVED`**
+  Aktifkan *Secure DNS* (Cloudflare `1.1.1.1` atau Google `8.8.8.8`) di `Chrome Settings -> Privacy and security -> Security`.
+- **Mengecek penyebab error terakhir**
+  Periksa screenshot & file HTML terbaru di folder `debug_logs/`.

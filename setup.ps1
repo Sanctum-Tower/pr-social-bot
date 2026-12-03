@@ -8,5 +8,5 @@ if (-not (Test-Path ".venv")) {
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\pip.exe install -r requirements.txt
 
-Write-Host "Setup selesai. Jalankan start_chrome.bat, login ke pr.social dan Instagram, lalu jalankan:"
+Write-Host "Setup selesai. Jalankan start_chrome.bat, login ke pr.social, OK.ru, Instagram, dan TikTok, lalu jalankan:"
 Write-Host ".\.venv\Scripts\python.exe bot.py"
