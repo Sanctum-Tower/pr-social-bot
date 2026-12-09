@@ -2,9 +2,11 @@
 
 Script automation untuk mengerjakan tugas di [https://pr.social](https://pr.social) menggunakan **Python**, **Playwright (`venv`)**, dan **Chrome DevTools Protocol (CDP)**:
 
+- **MAX (`web.max.ru`)** — Buka saluran -> klik **Join** -> screenshot bukti -> unggah / paste `Ctrl+V` -> klik **Send for review/preview** -> **Next task**
 - **OK.ru (`ok.ru`)** — Follow/Join & Like (`Class!`) — *prioritas utama di mode default*
 - **Instagram** — Follow akun
 - **TikTok** — Follow akun (mendukung verifikasi otomatis maupun unggah bukti screenshot otomatis)
+- **Browser Utama (`--use-main-chrome`)** — Terhubung langsung ke Chrome/Brave/Edge utama via `chrome://inspect/#remote-debugging` (`DevToolsActivePort`), tanpa perlu `start_chrome.bat`
 - **2 Mode Kecepatan** — `--speed fast` (cepat & stabil) dan `--speed turbo` (kecepatan maksimal)
 
 > **Catatan Privasi:** Tidak ada password, cookie, atau token yang disimpan di repositori ini. Sesi login browser tersimpan secara lokal di folder `chrome_profile/` pada perangkat masing-masing pengguna (otomatis diabaikan oleh `.gitignore`).
@@ -47,13 +49,11 @@ cd pr-social-bot
 ## 2. Quick Start Windows (Klik 2x Tanpa Terminal)
 
 1. **Instalasi awal (cukup sekali):** klik 2x **`setup.bat`** dan tunggu hingga selesai.
-2. **Buka Chrome & Login (cukup sekali per akun):** klik 2x **`start_chrome.bat`**, lalu login di jendela Chrome tersebut ke:
-   - `https://pr.social`
-   - `https://ok.ru`
-   - `https://www.instagram.com`
-   - `https://www.tiktok.com`
-   *(Cukup login pada jaringan yang sudah kamu tautkan di `pr.social`, lalu biarkan jendela Chrome tetap terbuka.)*
-3. **Jalankan bot:** klik 2x **`run.bat`**, pilih jaringan dan kecepatan (`fast` atau `turbo`).
+2. **Aktifkan Remote Debugging di Chrome Utama (direkomendasikan):**
+   - Buka Chrome utamamu yang sudah login ke `https://pr.social`, `https://web.max.ru`, `https://ok.ru`, `https://www.instagram.com`, dan `https://www.tiktok.com`.
+   - Buka tab baru -> ketik **`chrome://inspect/#remote-debugging`** -> centang **`Allow remote debugging for this browser instance`**.
+   *(Atau jika ingin profil Chrome terpisah khusus bot, klik 2x `start_chrome.bat`.)*
+3. **Jalankan bot:** klik 2x **`run.bat`**, pilih sumber browser (`Chrome Utama`), jaringan (`Semua` / `MAX` / `OK.ru` / `Instagram` / `TikTok`), dan kecepatan (`fast` atau `turbo`). Jika muncul popup konfirmasi di Chrome, klik **Allow**.
 
 ---
 
@@ -94,7 +94,10 @@ chmod +x start_chrome.sh
 
 | Perintah (Windows) | Fungsi |
 | :--- | :--- |
-| `.\.venv\Scripts\python.exe bot.py` | Mode default **`fast`** + prioritas **OK.ru (Follow & Like)**, lalu otomatis lanjut ke **Instagram (Follow)** dan **TikTok (Follow)** yang sudah linked. |
+| `.\.venv\Scripts\python.exe bot.py --use-main-chrome` | Hubungkan ke **Chrome utama** (via `DevToolsActivePort`), mode default **`fast`** + prioritas **OK.ru -> MAX -> Instagram -> TikTok**. |
+| `.\.venv\Scripts\python.exe bot.py --use-main-chrome --network max` | Khusus tugas **MAX (`web.max.ru`)** di Chrome utama: buka saluran -> Join -> screenshot -> upload/paste `Ctrl+V` -> Send for review/preview -> Next task. |
+| `.\.venv\Scripts\python.exe bot.py --use-main-chrome --browser edge` | Gunakan browser utama **Edge** atau **Brave** (`--browser brave`). |
+| `.\.venv\Scripts\python.exe bot.py` | Mode Chrome khusus bot (`start_chrome.bat` port 9222), mode default **`fast`**. |
 | `.\.venv\Scripts\python.exe bot.py --speed fast` | Mode **`fast`** (cepat & stabil: jeda klik `0.1–0.25 dtk`, jeda antar tugas `1–2 dtk`). |
 | `.\.venv\Scripts\python.exe bot.py --speed turbo` | Mode **`turbo`** (kecepatan maksimal: jeda klik `0.03–0.09 dtk`, jeda antar tugas `0.2–0.5 dtk`). |
 | `.\.venv\Scripts\python.exe bot.py --network ok` | Khusus tugas **Follow/Join & Like OK.ru** saja. |
@@ -104,7 +107,7 @@ chmod +x start_chrome.sh
 | `.\.venv\Scripts\python.exe bot.py --delay-min 5 --delay-max 10` | Override jeda acak antar tugas dalam detik (bila tidak diisi, mengikuti `--speed`). |
 | `.\.venv\Scripts\python.exe bot.py --cooldown-wait 60` | Mengatur jeda cek ulang saat muncul cooldown `pr.social` (default: `45` detik). |
 | `.\.venv\Scripts\python.exe bot.py --keep-tabs` | Tidak menutup tab target setelah aksi selesai. |
-| `.\.venv\Scripts\python.exe bot.py --cdp http://127.0.0.1:9222` | Mengubah alamat endpoint Chrome DevTools. |
+| `.\.venv\Scripts\python.exe bot.py --cdp http://127.0.0.1:9222` | Mengubah alamat endpoint Chrome DevTools (atau `--cdp auto` untuk browser utama). |
 | `.\.venv\Scripts\python.exe bot.py --inspect` | Mencetak daftar tombol/link & HTML panel `pr.social` untuk debugging. |
 
 *(Di macOS/Linux, ganti `.\.venv\Scripts\python.exe` dengan `./.venv/bin/python`.)*

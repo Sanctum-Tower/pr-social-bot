@@ -1,8 +1,12 @@
 import argparse
+import base64
+import os
 import random
 import re
+import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 from typing import Optional
 
@@ -66,6 +70,8 @@ SOCIAL_DOMAINS = (
     "vt.tiktok.com",
     "ok.ru",
     "odnoklassniki.ru",
+    "max.ru",
+    "web.max.ru",
 )
 
 SELECTORS = {
@@ -85,6 +91,9 @@ SELECTORS = {
     "network_ok": [
         re.compile(r"^\s*ok(\.ru)?(\s+[\d,]+)?\s*$", re.IGNORECASE),
     ],
+    "network_max": [
+        re.compile(r"^\s*max(\.ru)?(\s+[\d,]+)?\s*$", re.IGNORECASE),
+    ],
     "follow_task_instagram": [
         re.compile(r"follow\s+on\s+instagram", re.IGNORECASE),
     ],
@@ -94,9 +103,14 @@ SELECTORS = {
     "task_ok": [
         re.compile(r"(follow|join|subscribe|add\s+friend|like|class)\s+on\s+ok(\.ru)?", re.IGNORECASE),
     ],
+    "task_max": [
+        re.compile(r"(follow|join|subscribe|open)(\s+(channel|group|chat))?\s+on\s+max(\.ru)?", re.IGNORECASE),
+        re.compile(r"\bon\s+max(\.ru)?\b", re.IGNORECASE),
+    ],
     "follow_task_any": [
         re.compile(r"follow\s+on\s+(instagram|tiktok)", re.IGNORECASE),
         re.compile(r"(follow|join|subscribe|add\s+friend|like|class)\s+on\s+ok(\.ru)?", re.IGNORECASE),
+        re.compile(r"(follow|join|subscribe|open)(\s+(channel|group|chat))?\s+on\s+max(\.ru)?", re.IGNORECASE),
     ],
     "start_task": [
         re.compile(r"^\s*start(\s*[·•\-]\s*\$\d[\d.,]*|\s+task)?\s*$", re.IGNORECASE),
@@ -122,7 +136,7 @@ SELECTORS = {
         re.compile(r"report\s+the\s+link|^\s*(yes|yes,\s*.*|confirm|report|send)\s*$", re.IGNORECASE),
     ],
     "open_profile_label": re.compile(
-        r"open\s+the\s+(profile|group|page|post|photo|video|channel|link)\s+and\s+(follow|join|subscribe|like|class)",
+        r"open\s+the\s+(profile|group|page|post|photo|video|channel|chat|link)\s+and\s+(follow|join|subscribe|like|class)",
         re.IGNORECASE,
     ),
     "all_places_taken": re.compile(
@@ -153,11 +167,11 @@ SELECTORS = {
         re.compile(r"^\s*check\s+again\s*$", re.IGNORECASE),
     ],
     "upload_screenshot_btn": [
-        re.compile(r"upload|choose\s+file|add\s+a?\s*screenshot|attach|select\s+file", re.IGNORECASE),
+        re.compile(r"upload|choose\s+(file|screenshot)|add\s+a?\s*screenshot|attach|select\s+file|paste.*screenshot|ctrl\s*\+\s*v", re.IGNORECASE),
     ],
     "submit_proof": [
-        re.compile(r"^\s*(submit|send|send\s+for\s+review|confirm(\s+(follow|like|join))?|check\s+task|done|kirim)\s*$", re.IGNORECASE),
-        re.compile(r"submit|send\s+for\s+review|confirm\s+my\s+(follow|like)", re.IGNORECASE),
+        re.compile(r"^\s*(send\s+for\s+p?review|submit(\s+screenshot|\s+proof|\s+for\s+p?review)?|send(\s+proof)?|confirm(\s+(follow|like|join))?|check\s+task|done|kirim)\s*$", re.IGNORECASE),
+        re.compile(r"send\s+for\s+p?review|submit(\s+screenshot|\s+proof)?|confirm\s+my\s+(follow|like|join)", re.IGNORECASE),
     ],
     "next_task": [
         re.compile(r"^\s*next\s+task(\s*[→➔>])?\s*$", re.IGNORECASE),
@@ -216,6 +230,48 @@ SELECTORS = {
         r"такой\s+страницы\s+нет|страница\s+не\s+найдена|page\s+not\s+found|"
         r"group\s+is\s+blocked|группа\s+заблокирована|профиль\s+удален|profile\s+is\s+deleted|"
         r"access\s+is\s+restricted|доступ\s+ограничен|user\s+not\s+found|пользователь\s+не\s+найден",
+        re.IGNORECASE,
+    ),
+    # MAX (web.max.ru / max.ru)
+    "max_open_channel": [
+        re.compile(
+            r"^\s*(open\s+(the\s+)?(channel|group|chat|in\s+web|in\s+browser|in\s+max)|"
+            r"view\s+(in\s+web|channel)|preview\s+channel|"
+            r"открыть\s+(канал|группу|чат|в\s+веб|в\s+браузере|в\s+max)|"
+            r"перейти\s+(в\s+)?(канал|группу|чат)|"
+            r"buka\s+(saluran(nya)?|channel|grup|di\s+web))\s*$",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"(open\s+(the\s+)?(channel|group|chat|in\s+web)|"
+            r"открыть\s+(канал|группу|чат|в\s+веб)|"
+            r"перейти\s+в\s+канал|buka\s+saluran)",
+            re.IGNORECASE,
+        ),
+    ],
+    "max_join": re.compile(
+        r"^\s*(join(\s+(channel|group|chat))?|subscribe|follow|"
+        r"подписаться(\s+на\s+канал)?|вступить(\s+в\s+(группу|канал|чат))?|присоединиться|"
+        r"gabung(\s+(saluran|grup|channel))?|bergabung|ikuti)\s*$",
+        re.IGNORECASE,
+    ),
+    "max_joined": re.compile(
+        r"^\s*(joined|subscribed|following|mute|unmute|leave(\s+(channel|group|chat))?|unsubscribe|unfollow|"
+        r"вы\s+подписаны|подписка\s+оформлена|отписаться|выйти(\s+из\s+(канала|группы|чата))?|"
+        r"убрать\s+звук|включить\s+звук|отключить\s+уведомления|включить\s+уведомления|обсудить|"
+        r"bisukan|keluar|berhenti\s+mengikuti|sudah\s+bergabung)\s*$",
+        re.IGNORECASE,
+    ),
+    "max_unavailable": re.compile(
+        r"(channel|group|chat|page|user)\s+not\s+found|invite\s+link\s+(is\s+)?(expired|invalid)|"
+        r"link\s+(has\s+)?expired|does\s+not\s+exist|unavailable|"
+        r"канал\s+не\s+найден|группа\s+не\s+найдена|чат\s+не\s+найден|страница\s+не\s+найдена|"
+        r"ссылка\s+(недействительна|устарела)|не\s+найдено|удален|заблокирован",
+        re.IGNORECASE,
+    ),
+    "max_login_hint": re.compile(
+        r"log\s*in\s+to\s+max|sign\s*in\s+to\s+max|enter\s+(your\s+)?phone\s+number|scan\s+qr|"
+        r"войти\s+в\s+max|вход\s+в\s+max|введите\s+номер\s+телефона|отсканируйте\s+qr",
         re.IGNORECASE,
     ),
     "network_error_page": re.compile(
@@ -281,6 +337,8 @@ def is_social_url(url: str) -> bool:
 
 def detect_platform(url: str, fallback_platform: str = "unknown") -> str:
     u = url.lower()
+    if "max.ru" in u:
+        return "max"
     if "tiktok.com" in u:
         return "tiktok"
     if "instagram.com" in u or "instagr.am" in u:
@@ -336,6 +394,26 @@ def save_debug_snapshot(page: Page, label: str, dump_open_profile_html: bool = F
             pass
 
 
+def safe_click(locator: Locator, timeout_ms: int = 8000, allow_force: bool = True) -> bool:
+    """Klik elemen secara aman dengan batas waktu agar tidak menggantung 30 detik."""
+    try:
+        locator.scroll_into_view_if_needed(timeout=3000)
+    except Exception:
+        pass
+    click_delay()
+    try:
+        locator.click(timeout=timeout_ms)
+        return True
+    except Exception:
+        if allow_force:
+            try:
+                locator.click(force=True, timeout=4000)
+                return True
+            except Exception:
+                return False
+        return False
+
+
 def find_clickable_by_patterns(
     page: Page,
     patterns: list[re.Pattern],
@@ -346,6 +424,16 @@ def find_clickable_by_patterns(
     root = scope if scope is not None else page
     deadline = time.time() + (timeout_ms / 1000.0)
 
+    def _is_actionable(item: Locator) -> bool:
+        try:
+            if not item.is_visible() or not item.is_enabled():
+                return False
+            if (item.get_attribute("aria-disabled") or "").lower() == "true":
+                return False
+            return True
+        except Exception:
+            return False
+
     while True:
         for pat in patterns:
             for role in ("button", "link"):
@@ -354,7 +442,7 @@ def find_clickable_by_patterns(
                     count = loc.count()
                     for i in range(count):
                         item = loc.nth(i)
-                        if item.is_visible() and item.is_enabled():
+                        if _is_actionable(item):
                             return item
                 except Exception:
                     pass
@@ -365,7 +453,7 @@ def find_clickable_by_patterns(
                 count = loc.count()
                 for i in range(min(count, 40) - 1, -1, -1):
                     item = loc.nth(i)
-                    if item.is_visible():
+                    if _is_actionable(item):
                         box = item.bounding_box()
                         if box and box["width"] < 600 and box["height"] < 140:
                             return item
@@ -379,7 +467,7 @@ def find_clickable_by_patterns(
                     count = loc.count()
                     for i in range(count):
                         item = loc.nth(i)
-                        if item.is_visible():
+                        if _is_actionable(item):
                             return item
                 except Exception:
                     pass
@@ -449,11 +537,13 @@ def has_hourly_limit_banner(page: Page) -> bool:
 
 
 def needs_screenshot_proof(page: Page) -> bool:
-    """Cek cepat apakah tugas aktif membutuhkan 'Add a screenshot' (agar tidak membuang waktu screenshot di tugas auto-check)."""
+    """Cek cepat apakah tugas aktif membutuhkan bukti screenshot ('Add a screenshot' / paste Ctrl+V / Send for review)."""
     try:
         if page.locator("input[type='file']").count() > 0:
             return True
-        if page.get_by_text(re.compile(r"add\s+a\s+screenshot|upload\s+screenshot", re.IGNORECASE)).first.is_visible(timeout=150):
+        if page.get_by_text(
+            re.compile(r"add\s+a\s+screenshot|upload\s+screenshot|paste.*screenshot|ctrl\s*\+\s*v|send\s+for\s+p?review", re.IGNORECASE)
+        ).first.is_visible(timeout=150):
             return True
     except Exception:
         pass
@@ -463,11 +553,12 @@ def needs_screenshot_proof(page: Page) -> bool:
 def detect_right_panel_task(page: Page) -> tuple[str, str]:
     """
     Deteksi (platform, action) dari panel kanan pr.social sebelum membuka tab target.
-    platform: 'instagram' | 'tiktok' | 'ok' | 'unknown'
+    platform: 'max' | 'ok' | 'instagram' | 'tiktok' | 'unknown'
     action: 'follow' | 'like' | 'unknown'
     """
     try:
         checks = (
+            ("max", "follow", re.compile(r"(follow|join|subscribe|open)(\s+(channel|group|chat))?\s+on\s+max(\.ru)?|\bon\s+max(\.ru)?\b", re.IGNORECASE)),
             ("ok", "like", re.compile(r"(like|class)\s+on\s+ok(\.ru)?", re.IGNORECASE)),
             ("ok", "follow", re.compile(r"(follow|join|subscribe|add\s+friend)\s+on\s+ok(\.ru)?", re.IGNORECASE)),
             ("tiktok", "like", re.compile(r"like\s+on\s+tiktok", re.IGNORECASE)),
@@ -486,11 +577,19 @@ def detect_right_panel_task(page: Page) -> tuple[str, str]:
     except Exception:
         pass
 
+    # Cek link langsung ke max.ru di panel kanan
+    try:
+        max_link = page.locator("a[href*='max.ru' i]").first
+        if max_link.is_visible(timeout=150):
+            return ("max", "follow")
+    except Exception:
+        pass
+
     # Fallback action dari teks instruksi kotak panel kanan
     try:
         if page.get_by_text(re.compile(r"open\s+the\s+(post|photo|video)\s+and\s+(like|class)|check\s+my\s+like", re.IGNORECASE)).first.is_visible(timeout=250):
             return ("unknown", "like")
-        if page.get_by_text(re.compile(r"open\s+the\s+(profile|group|page)\s+and\s+(follow|join|subscribe)|check\s+my\s+(follow|join)", re.IGNORECASE)).first.is_visible(timeout=250):
+        if page.get_by_text(re.compile(r"open\s+the\s+(profile|group|page|channel|chat)\s+and\s+(follow|join|subscribe)|check\s+my\s+(follow|join)", re.IGNORECASE)).first.is_visible(timeout=250):
             return ("unknown", "follow")
     except Exception:
         pass
@@ -516,15 +615,16 @@ def is_non_follow_panel_active(page: Page) -> bool:
     """
     Cek apakah panel kanan sedang membuka tugas yang TIDAK didukung:
     - Like on Instagram / Like on TikTok -> tidak didukung (kembalikan True).
-    - Like on OK / Follow on OK / Follow on IG / Follow on TikTok -> DIDUKUNG (kembalikan False).
+    - MAX (Follow/Join), OK (Follow/Like), Follow on IG, Follow on TikTok -> DIDUKUNG (kembalikan False).
     """
     plat, act = detect_right_panel_task(page)
+    if plat == "max":
+        return False
     if plat == "ok" and act in ("like", "follow"):
         return False
     if plat in ("instagram", "tiktok") and act == "like":
         return True
     if plat == "unknown" and act == "like":
-        # Jika tidak jelas platformnya namun ada indikasi Like tanpa OK, anggap non-supported
         try:
             if page.get_by_text(re.compile(r"\bon\s+ok(\.ru)?\b", re.IGNORECASE)).first.is_visible(timeout=200):
                 return False
@@ -722,7 +822,7 @@ def select_network_filter(page: Page, network: str) -> bool:
         try:
             btn.scroll_into_view_if_needed()
             btn.click()
-            label = {"all": "All networks", "instagram": "Instagram", "tiktok": "TikTok", "ok": "OK"}[network]
+            label = {"all": "All networks", "instagram": "Instagram", "tiktok": "TikTok", "ok": "OK", "max": "MAX"}[network]
             log(f"Filter jaringan diatur ke '{label}'.")
             human_delay(1.0, 1.8)
             if is_network_not_linked(page):
@@ -779,9 +879,9 @@ def open_tasks_and_apply_filter(page: Page, network_mode: str) -> None:
     if state == "resumed_follow":
         return
 
-    # Mode 'all' memprioritaskan OK.ru terlebih dahulu, lalu Instagram, lalu TikTok
+    # Mode 'all' memprioritaskan OK.ru terlebih dahulu, lalu MAX, Instagram, dan TikTok
     if network_mode == "all":
-        for net, label in (("ok", "OK.ru"), ("instagram", "Instagram"), ("tiktok", "TikTok")):
+        for net, label in (("ok", "OK.ru"), ("max", "MAX"), ("instagram", "Instagram"), ("tiktok", "TikTok")):
             cnt = get_network_task_count(page, net)
             if cnt > 0:
                 log(f"Prioritas aktif -> memilih {label} ({cnt} tugas tersedia)...")
@@ -1008,6 +1108,7 @@ def handle_cooldown_or_switch_network(page: Page, network_mode: str, poll_second
     if network_mode == "all":
         for alt_net, alt_patterns, alt_label in (
             ("ok", SELECTORS["task_ok"], "OK.ru"),
+            ("max", SELECTORS["task_max"], "MAX"),
             ("instagram", SELECTORS["follow_task_instagram"], "Instagram"),
             ("tiktok", SELECTORS["follow_task_tiktok"], "TikTok"),
         ):
@@ -1067,6 +1168,8 @@ def get_follow_item_patterns(network_mode: str) -> list[re.Pattern]:
         return SELECTORS["follow_task_tiktok"]
     if network_mode == "ok":
         return SELECTORS["task_ok"]
+    if network_mode == "max":
+        return SELECTORS["task_max"]
     return SELECTORS["follow_task_any"]
 
 
@@ -1091,6 +1194,7 @@ def find_open_profile_clickable(page: Page, timeout_ms: int = ACTION_TIMEOUT) ->
                     container = label.locator(f"xpath={xpath_up}")
 
                     ext_link = container.locator(
+                        "a[href*='max.ru' i], "
                         "a[href*='instagram.com' i], a[href*='instagr.am' i], "
                         "a[href*='tiktok.com' i], a[href*='ok.ru' i], a[href*='odnoklassniki.ru' i], "
                         "a[target='_blank'], a[href^='http']"
@@ -1157,6 +1261,7 @@ def find_open_profile_clickable(page: Page, timeout_ms: int = ACTION_TIMEOUT) ->
             pass
 
         global_link = page.locator(
+            "a[href*='max.ru' i], "
             "a[href*='instagram.com' i], a[href*='instagr.am' i], "
             "a[href*='tiktok.com' i], a[href*='ok.ru' i], a[href*='odnoklassniki.ru' i]"
         ).first
@@ -1229,19 +1334,21 @@ def start_and_open_social_profile(
     if prefer_ok and network_mode == "all" and banner_state != "resumed_follow":
         if not try_prioritize_ok_task(pr_page, dead_signatures=dead):
             ok_unavailable_now = True
-            if get_network_task_count(pr_page, "instagram") > 0:
+            if get_network_task_count(pr_page, "max") > 0:
+                select_network_filter(pr_page, "max")
+            elif get_network_task_count(pr_page, "instagram") > 0:
                 select_network_filter(pr_page, "instagram")
             elif get_network_task_count(pr_page, "tiktok") > 0:
                 select_network_filter(pr_page, "tiktok")
-    elif network_mode == "ok" and banner_state != "resumed_follow":
-        # Jika panel kanan saat ini adalah tugas mati yang sudah dicatat, langsung pilih tugas OK.ru baru
+    elif network_mode in ("ok", "max") and banner_state != "resumed_follow":
+        # Jika panel kanan saat ini adalah tugas mati yang sudah dicatat, langsung pilih tugas baru
         if _is_signature_dead(get_right_panel_signature(pr_page), dead):
-            select_next_fresh_task_in_list(pr_page, SELECTORS["task_ok"], dead, max_scrolls=8)
+            select_next_fresh_task_in_list(pr_page, get_follow_item_patterns(network_mode), dead, max_scrolls=8)
 
     if is_network_not_linked(pr_page):
         log("Halaman jaringan saat ini belum ditautkan ('Not linked yet'). Mencari jaringan aktif lain...")
         if network_mode == "all":
-            for net in ("ok", "instagram", "tiktok"):
+            for net in ("ok", "max", "instagram", "tiktok"):
                 if get_network_task_count(pr_page, net) > 0 and select_network_filter(pr_page, net):
                     return ("taken", None, "unknown", "unknown", ok_unavailable_now)
         return ("failed", None, "unknown", "unknown", ok_unavailable_now)
@@ -1266,12 +1373,12 @@ def start_and_open_social_profile(
 
     # Pastikan panel kanan sesuai mode jaringan aktif
     panel_plat, _ = detect_right_panel_task(pr_page)
-    if network_mode in ("instagram", "tiktok", "ok") and panel_plat not in (network_mode, "unknown"):
+    if network_mode in ("instagram", "tiktok", "ok", "max") and panel_plat not in (network_mode, "unknown"):
         select_network_filter(pr_page, network_mode)
 
     start_btn = find_clickable_by_patterns(pr_page, SELECTORS["start_task"], timeout_ms=2500)
     check_btn_already = find_clickable_by_patterns(pr_page, SELECTORS["check_follow"], timeout_ms=600)
-    file_input_already = pr_page.locator("input[type='file']").count() > 0
+    file_input_already = pr_page.locator("input[type='file']").count() > 0 or needs_screenshot_proof(pr_page)
 
     if not start_btn and not check_btn_already and not file_input_already:
         if network_mode == "all" and prefer_ok and not ok_unavailable_now:
@@ -1279,7 +1386,9 @@ def start_and_open_social_profile(
             if not task_item:
                 ok_unavailable_now = True
                 task_item = find_clickable_by_patterns(
-                    pr_page, SELECTORS["follow_task_instagram"] + SELECTORS["follow_task_tiktok"], timeout_ms=2500
+                    pr_page,
+                    SELECTORS["task_max"] + SELECTORS["follow_task_instagram"] + SELECTORS["follow_task_tiktok"],
+                    timeout_ms=2500,
                 )
         else:
             task_item = find_clickable_by_patterns(pr_page, get_follow_item_patterns(network_mode), timeout_ms=3000)
@@ -1969,50 +2078,457 @@ def like_ok_post(ok_page: Page, take_proof: bool = False) -> tuple[str, Optional
     return ("liked", proof)
 
 
-def upload_screenshot_and_submit(pr_page: Page, proof_path: Path) -> bool:
-    if not proof_path or not proof_path.exists():
+def is_max_login_required(max_page: Page) -> bool:
+    u = max_page.url.lower()
+    if any(seg in u for seg in ("/login", "/auth", "/signin", "id.vk.com", "id.vk.ru")):
+        return True
+    try:
+        if max_page.locator("input[type='tel'], input[name='phone' i]").first.is_visible(timeout=150):
+            return True
+        body = max_page.locator("body").inner_text(timeout=350)
+        if SELECTORS["max_login_hint"].search(body):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def is_max_unavailable(max_page: Page) -> bool:
+    try:
+        body = max_page.locator("body").inner_text(timeout=450)
+        return bool(SELECTORS["max_unavailable"].search(body))
+    except Exception:
         return False
 
-    file_inputs = pr_page.locator("input[type='file']")
+
+def _is_disallowed_max_href(href: str) -> bool:
+    h = (href or "").strip().lower()
+    if not h:
+        return False
+    return any(
+        bad in h
+        for bad in (
+            "max://",
+            "tg://",
+            "market://",
+            "itms-apps://",
+            "apps.apple.com",
+            "play.google.com",
+            "rustore.ru",
+            "appgallery",
+            "download",
+        )
+    )
+
+
+def _find_max_open_channel_button(max_page: Page) -> Optional[Locator]:
+    """Cari tombol 'Buka saluran' / 'Open channel' / 'Открыть канал' / link ke web.max.ru (abaikan link app/download)."""
+    # Prioritas 1: tautan web.max.ru langsung jika sedang berada di halaman landing max.ru
+    try:
+        if "web.max.ru" not in max_page.url.lower():
+            web_links = max_page.locator("a[href*='web.max.ru' i]")
+            for i in range(min(web_links.count(), 6)):
+                el = web_links.nth(i)
+                if el.is_visible() and el.is_enabled():
+                    return el
+    except Exception:
+        pass
+
+    # Prioritas 2: tombol/link dengan teks "Open channel" / "Открыть канал" / "Open in web" / "Buka saluran"
+    for pat in SELECTORS["max_open_channel"]:
+        loc = max_page.locator("button, a, [role='button']").filter(has_text=pat)
+        try:
+            for i in range(min(loc.count(), 12)):
+                el = loc.nth(i)
+                if not el.is_visible() or not el.is_enabled():
+                    continue
+                href = el.get_attribute("href") or ""
+                if _is_disallowed_max_href(href):
+                    continue
+                txt = " ".join((el.inner_text(timeout=200) or "").split())
+                if re.search(r"download|скачать|установить|app\s*store|google\s*play|rustore", txt, re.IGNORECASE):
+                    continue
+                box = el.bounding_box()
+                if box and box["width"] > 20 and box["width"] < 520 and box["height"] < 110:
+                    return el
+        except Exception:
+            pass
+    return None
+
+
+def _find_max_join_button(max_page: Page) -> Optional[Locator]:
+    """Cari tombol Join / Subscribe / Подписаться / Вступить / Gabung (prioritaskan posisi bawah layar)."""
+    candidates: list[tuple[float, Locator]] = []
+    loc = max_page.locator("button, a, [role='button']").filter(has_text=SELECTORS["max_join"])
+    try:
+        for i in range(min(loc.count(), 16)):
+            el = loc.nth(i)
+            if not el.is_visible() or not el.is_enabled():
+                continue
+            href = el.get_attribute("href") or ""
+            if _is_disallowed_max_href(href):
+                continue
+            box = el.bounding_box()
+            if not box or box["width"] < 30 or box["width"] > 900 or box["height"] > 110:
+                continue
+            # Prioritaskan tombol di bagian bawah halaman (sesuai posisi tombol Join di web.max.ru)
+            score = box["y"] + (1000.0 if box["y"] >= 300 else 0.0)
+            candidates.append((score, el))
+    except Exception:
+        pass
+
+    if not candidates:
+        for role in ("button", "link"):
+            rloc = max_page.get_by_role(role, name=SELECTORS["max_join"])
+            try:
+                for i in range(min(rloc.count(), 8)):
+                    el = rloc.nth(i)
+                    if not el.is_visible() or not el.is_enabled():
+                        continue
+                    box = el.bounding_box()
+                    if box and box["width"] >= 30 and box["height"] <= 110:
+                        score = box["y"] + (1000.0 if box["y"] >= 300 else 0.0)
+                        candidates.append((score, el))
+            except Exception:
+                pass
+
+    if candidates:
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        return candidates[0][1]
+    return None
+
+
+def _is_max_already_joined(max_page: Page) -> Optional[str]:
+    """Deteksi apakah saluran/grup MAX sudah diikuti (tombol Mute/Subscribed/Отписаться atau kolom chat muncul)."""
+    for role in ("button", "link"):
+        loc = max_page.get_by_role(role, name=SELECTORS["max_joined"])
+        try:
+            for i in range(min(loc.count(), 6)):
+                el = loc.nth(i)
+                if el.is_visible():
+                    box = el.bounding_box()
+                    if box and box["y"] >= 260:
+                        return " ".join((el.inner_text(timeout=200) or "").split()) or "joined"
+        except Exception:
+            pass
+
+    loc = max_page.locator("button, [role='button']").filter(has_text=SELECTORS["max_joined"])
+    try:
+        for i in range(min(loc.count(), 8)):
+            el = loc.nth(i)
+            if el.is_visible():
+                box = el.bounding_box()
+                if box and box["y"] >= 260 and box["height"] <= 100:
+                    return " ".join((el.inner_text(timeout=200) or "").split()) or "joined"
+    except Exception:
+        pass
+
+    # Cek jika di bagian bawah terdapat kolom tulis pesan (hanya aktif setelah join grup)
+    try:
+        composer = max_page.locator("[contenteditable='true'], textarea[placeholder*='message' i], textarea[placeholder*='сообщени' i]").first
+        if composer.is_visible(timeout=120):
+            box = composer.bounding_box()
+            if box and box["y"] >= 350 and box["x"] >= 220:
+                return "chat_input_visible"
+    except Exception:
+        pass
+
+    return None
+
+
+def follow_max_channel(
+    max_page: Page,
+    context: BrowserContext,
+    take_proof: bool = True,
+) -> tuple[str, Optional[Path], Page]:
+    """
+    Alur tugas MAX (web.max.ru / max.ru):
+    1. Buka tab MAX -> jika ada tombol 'Buka saluran' / 'Open channel' / 'Открыть канал', klik dulu.
+    2. Tunggu tampilan saluran terbuka di web.max.ru, cari tombol 'Join' di bagian bawah lalu klik.
+    3. Tunggu status join terkonfirmasi, lalu ambil screenshot bukti telah bergabung.
+    Return: (status, proof_path, active_max_page)
+    """
+    active_page = max_page
+    bring_to_front_cdp(active_page)
+    try:
+        active_page.wait_for_load_state("domcontentloaded", timeout=20000)
+    except PlaywrightTimeoutError:
+        pass
+
+    if check_and_retry_network_error(active_page, "max"):
+        return ("network_error", None, active_page)
+    if is_max_login_required(active_page):
+        log("MAX (web.max.ru) belum login di profil Chrome ini.")
+        return ("login_required", None, active_page)
+    if is_max_unavailable(active_page):
+        log("Saluran/grup MAX tidak tersedia atau tautan kadaluarsa.")
+        return ("unavailable", None, active_page)
+
+    # Tahap 1: Tunggu tombol 'Buka salurannya' (Open channel / Открыть канал) atau langsung tombol Join
+    opened_channel_clicks = 0
+    join_btn: Optional[Locator] = None
+    poll_started_at = time.time()
+    deadline = time.time() + 18.0
+
+    while time.time() < deadline:
+        if is_max_login_required(active_page):
+            return ("login_required", None, active_page)
+        if is_max_unavailable(active_page):
+            log("Saluran/grup MAX tidak tersedia atau tidak ditemukan.")
+            return ("unavailable", None, active_page)
+
+        # Cek tombol "Buka saluran" / "Open channel" / "Открыть канал" terlebih dahulu (maksimal 2x klik)
+        if opened_channel_clicks < 2:
+            open_btn = _find_max_open_channel_button(active_page)
+            if open_btn is not None:
+                open_txt = ""
+                try:
+                    open_txt = " ".join((open_btn.inner_text(timeout=200) or "").split())
+                except Exception:
+                    pass
+                log(f"Klik tombol buka saluran MAX ('{open_txt or 'Open channel'}')...")
+                pages_before = list(context.pages)
+                safe_click(open_btn, timeout_ms=8000)
+                opened_channel_clicks += 1
+
+                # Tunggu apakah membuka tab web.max.ru baru atau navigasi di tab yang sama
+                switch_deadline = time.time() + 4.0
+                while time.time() < switch_deadline:
+                    new_pages = [p for p in context.pages if p not in pages_before]
+                    if new_pages:
+                        active_page = new_pages[-1]
+                        bring_to_front_cdp(active_page)
+                        try:
+                            active_page.wait_for_load_state("domcontentloaded", timeout=15000)
+                        except PlaywrightTimeoutError:
+                            pass
+                        break
+                    poll_sleep()
+                page_delay()
+                poll_started_at = time.time()
+                continue
+
+        # Tahap 2: Cari tombol Join di bagian bawah saluran web.max.ru
+        join_btn = _find_max_join_button(active_page)
+        if join_btn is not None:
+            break
+
+        # Hanya cek 'already_joined' setelah memberi waktu render minimal 1.5 detik agar tombol Join sempat muncul
+        if time.time() - poll_started_at >= 1.5:
+            joined_state = _is_max_already_joined(active_page)
+            if joined_state:
+                log(f"Saluran/grup MAX sudah diikuti sebelumnya ({joined_state}). Mengambil screenshot bukti...")
+                interruptible_sleep(0.35 if ACTIVE_SPEED_NAME == "fast" else 0.18)
+                proof = save_follow_proof_screenshot(active_page, take_proof=True)
+                return ("already_following", proof, active_page)
+
+        poll_sleep()
+
+    if not join_btn:
+        log("Tombol Join di web.max.ru tidak ditemukan.")
+        save_debug_snapshot(active_page, "max_join_not_found")
+        return ("unavailable", None, active_page)
+
+    btn_txt = ""
+    try:
+        btn_txt = " ".join((join_btn.inner_text(timeout=250) or "").split())
+    except Exception:
+        pass
+    log(f"Klik tombol '{btn_txt or 'Join'}' di MAX (web.max.ru)...")
+    if not safe_click(join_btn, timeout_ms=8000):
+        log("Gagal mengklik tombol Join di MAX.")
+        save_debug_snapshot(active_page, "max_join_click_failed")
+        return ("unavailable", None, active_page)
+
+    # Tunggu konfirmasi join (tombol Join hilang atau berubah jadi Mute/Leave/Subscribed)
+    confirm_deadline = time.time() + 8.0
+    confirmed = False
+    while time.time() < confirm_deadline:
+        if is_max_login_required(active_page):
+            return ("login_required", None, active_page)
+
+        joined_state = _is_max_already_joined(active_page)
+        if joined_state:
+            log(f"Join saluran/grup MAX terkonfirmasi ({joined_state}).")
+            confirmed = True
+            break
+
+        # Cek apakah tombol Join sudah hilang dari layar
+        if _find_max_join_button(active_page) is None:
+            log("Tombol Join MAX sudah menghilang (bergabung terkonfirmasi).")
+            confirmed = True
+            break
+
+        poll_sleep()
+
+    if not confirmed:
+        log("Tombol Join MAX sudah diklik, mengambil screenshot bukti...")
+
+    # Tunggu singkat agar tampilan setelah join terekam jelas di screenshot
+    interruptible_sleep(0.45 if ACTIVE_SPEED_NAME == "fast" else 0.22)
+    proof = save_follow_proof_screenshot(active_page, take_proof=True)
+    return ("followed", proof, active_page)
+
+
+def _paste_image_via_js_clipboard_event(pr_page: Page, proof_path: Path) -> bool:
+    """Kirim synthetic ClipboardEvent('paste') berisi file PNG ke area upload / dokumen pr.social."""
+    try:
+        b64 = base64.b64encode(proof_path.read_bytes()).decode("ascii")
+        dispatched = pr_page.evaluate(
+            """([b64Data, fileName]) => {
+                const bin = atob(b64Data);
+                const bytes = new Uint8Array(bin.length);
+                for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                const file = new File([bytes], fileName, { type: 'image/png' });
+                const dt = new DataTransfer();
+                dt.items.add(file);
+
+                const targets = [];
+                const drop = document.querySelector("[class*='upload' i], [class*='drop' i], [class*='screenshot' i], [class*='paste' i]");
+                if (drop) targets.push(drop);
+                if (document.activeElement) targets.push(document.activeElement);
+                targets.push(document);
+                targets.push(window);
+
+                let ok = false;
+                for (const t of targets) {
+                    try {
+                        const ev = new ClipboardEvent('paste', {
+                            bubbles: true,
+                            cancelable: true,
+                            clipboardData: dt,
+                        });
+                        t.dispatchEvent(ev);
+                        ok = true;
+                    } catch (e) {}
+                }
+                return ok;
+            }""",
+            [b64, proof_path.name],
+        )
+        return bool(dispatched)
+    except Exception as exc:
+        log(f"Paste sintetis gagal: {exc}")
+        return False
+
+
+def _paste_image_via_windows_ctrl_v(pr_page: Page, proof_path: Path) -> bool:
+    """Salin PNG ke clipboard Windows lalu tekan Ctrl+V langsung pada halaman pr.social."""
+    if sys.platform != "win32":
+        return False
+    try:
+        escaped = str(proof_path.resolve()).replace("'", "''")
+        ps_cmd = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "Add-Type -AssemblyName System.Drawing; "
+            f"$img = [System.Drawing.Image]::FromFile('{escaped}'); "
+            "[System.Windows.Forms.Clipboard]::SetImage($img); "
+            "$img.Dispose()"
+        )
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Sta", "-Command", ps_cmd],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+        if res.returncode != 0:
+            return False
+
+        bring_to_front_cdp(pr_page)
+        # Fokuskan area dropzone screenshot bila terlihat sebelum Ctrl+V
+        drop = find_clickable_by_patterns(pr_page, SELECTORS["upload_screenshot_btn"], timeout_ms=800)
+        if drop:
+            try:
+                drop.focus(timeout=1000)
+            except Exception:
+                pass
+        pr_page.keyboard.press("Control+v")
+        return True
+    except Exception as exc:
+        log(f"Paste Ctrl+V via clipboard Windows gagal: {exc}")
+        return False
+
+
+def upload_screenshot_and_submit(pr_page: Page, proof_path: Path) -> bool:
+    """
+    Unggah screenshot bukti ke pr.social (dukung input[type=file], file chooser, dan paste Ctrl+V),
+    lalu klik tombol 'Send for review' / 'Send for preview'.
+    """
+    if not proof_path or not proof_path.exists():
+        log("File screenshot bukti tidak ditemukan untuk diunggah.")
+        return False
+
+    bring_to_front_cdp(pr_page)
     uploaded = False
 
+    # Strategi 1: Langsung set <input type="file">
     try:
+        file_inputs = pr_page.locator("input[type='file']")
         if file_inputs.count() > 0:
-            log(f"Mengunggah screenshot bukti follow ({proof_path.name})...")
+            log(f"Mengunggah screenshot bukti ({proof_path.name}) via input file...")
             file_inputs.first.set_input_files(str(proof_path))
             uploaded = True
     except Exception as exc:
         log(f"Gagal set_input_files langsung: {exc}")
 
+    # Strategi 2: Fallback klik tombol upload via file chooser
     if not uploaded:
-        upload_btn = find_clickable_by_patterns(pr_page, SELECTORS["upload_screenshot_btn"], timeout_ms=3000)
+        upload_btn = find_clickable_by_patterns(pr_page, SELECTORS["upload_screenshot_btn"], timeout_ms=2500)
         if upload_btn:
             try:
-                with pr_page.expect_file_chooser(timeout=5000) as fc_info:
-                    upload_btn.click()
+                with pr_page.expect_file_chooser(timeout=4500) as fc_info:
+                    safe_click(upload_btn, timeout_ms=5000)
                 fc_info.value.set_files(str(proof_path))
+                log(f"Berhasil unggah screenshot bukti ({proof_path.name}) via file chooser.")
                 uploaded = True
             except Exception as exc:
                 log(f"Gagal unggah via file chooser: {exc}")
 
+    # Strategi 3: Fallback paste Ctrl+V (synthetic ClipboardEvent lalu Windows clipboard Ctrl+V)
     if not uploaded:
+        log(f"Mencoba tempel screenshot ({proof_path.name}) via paste (Ctrl+V)...")
+        if _paste_image_via_js_clipboard_event(pr_page, proof_path):
+            uploaded = True
+        elif _paste_image_via_windows_ctrl_v(pr_page, proof_path):
+            uploaded = True
+
+    if not uploaded:
+        log("Form upload maupun paste screenshot tidak berhasil di pr.social.")
+        save_debug_snapshot(pr_page, "upload_screenshot_failed")
         return False
 
-    human_delay(1.5, 2.5)
+    human_delay(1.0, 1.8)
 
-    submit_btn = find_clickable_by_patterns(pr_page, SELECTORS["submit_proof"], timeout_ms=8000)
+    # Tunggu tombol 'Send for review' / 'Send for preview' menjadi aktif (enabled)
+    submit_btn = find_clickable_by_patterns(pr_page, SELECTORS["submit_proof"], timeout_ms=5000)
+    if not submit_btn:
+        # Jika input file sudah diset tetapi tombol Send masih disabled, coba bantu trigger dengan paste Ctrl+V
+        log("Tombol 'Send for review/preview' belum aktif -> mencoba paste Ctrl+V sebagai fallback...")
+        if not _paste_image_via_js_clipboard_event(pr_page, proof_path):
+            _paste_image_via_windows_ctrl_v(pr_page, proof_path)
+        else:
+            human_delay(0.8, 1.3)
+            submit_btn = find_clickable_by_patterns(pr_page, SELECTORS["submit_proof"], timeout_ms=3000)
+            if not submit_btn:
+                _paste_image_via_windows_ctrl_v(pr_page, proof_path)
+        if not submit_btn:
+            human_delay(0.8, 1.4)
+            submit_btn = find_clickable_by_patterns(pr_page, SELECTORS["submit_proof"], timeout_ms=5000)
+
     if submit_btn:
         txt = ""
         try:
             txt = " ".join((submit_btn.inner_text(timeout=400) or "").split())
         except Exception:
             pass
-        log(f"Klik tombol '{txt or 'Submit'}' untuk mengirim bukti screenshot...")
-        submit_btn.scroll_into_view_if_needed()
-        submit_btn.click()
-        return True
+        log(f"Klik tombol '{txt or 'Send for review'}' untuk mengirim bukti screenshot...")
+        if safe_click(submit_btn, timeout_ms=8000, allow_force=False):
+            return True
+        log("Gagal mengklik tombol 'Send for review/preview'.")
+        save_debug_snapshot(pr_page, "submit_proof_click_failed")
+        return False
 
-    log("Tombol submit bukti screenshot tidak ditemukan.")
+    log("Tombol 'Send for review/preview' tidak ditemukan atau tetap disabled.")
     save_debug_snapshot(pr_page, "submit_proof_not_found")
     return False
 
@@ -2022,37 +2538,50 @@ def verify_follow_and_next_task(
     network_mode: str,
     cooldown_seconds: int,
     proof_path: Optional[Path] = None,
+    platform: str = "unknown",
 ) -> bool:
     bring_to_front_cdp(pr_page)
     click_delay()
 
-    check_btn = find_clickable_by_patterns(pr_page, SELECTORS["check_follow"], timeout_ms=3000)
-    if not check_btn:
-        state = handle_task_in_progress_banner(pr_page)
-        if state == "resumed_follow":
-            check_btn = find_clickable_by_patterns(pr_page, SELECTORS["check_follow"], timeout_ms=4000)
+    # Untuk tugas MAX (atau tugas lain yang memang memakai bukti screenshot), prioritaskan upload/paste -> Send for review/preview
+    prefer_screenshot = (platform == "max") or (proof_path is not None and needs_screenshot_proof(pr_page))
 
-    if check_btn:
-        log("Klik 'Check my follow/like'...")
-        check_btn.scroll_into_view_if_needed()
-        check_btn.click()
-    else:
-        has_file_input = pr_page.locator("input[type='file']").count() > 0
-        has_upload_btn = find_clickable_by_patterns(pr_page, SELECTORS["upload_screenshot_btn"], timeout_ms=1000) is not None
-        if (has_file_input or has_upload_btn) and proof_path:
-            if not upload_screenshot_and_submit(pr_page, proof_path):
+    if prefer_screenshot and proof_path:
+        if not upload_screenshot_and_submit(pr_page, proof_path):
+            # Fallback jika ternyata tugas menyediakan tombol Check my follow
+            check_btn = find_clickable_by_patterns(pr_page, SELECTORS["check_follow"], timeout_ms=2000)
+            if check_btn:
+                log("Fallback klik 'Check my follow/join'...")
+                safe_click(check_btn, timeout_ms=8000)
+            else:
                 return False
+    else:
+        check_btn = find_clickable_by_patterns(pr_page, SELECTORS["check_follow"], timeout_ms=3000)
+        if not check_btn:
+            state = handle_task_in_progress_banner(pr_page)
+            if state == "resumed_follow":
+                check_btn = find_clickable_by_patterns(pr_page, SELECTORS["check_follow"], timeout_ms=4000)
+
+        if check_btn:
+            log("Klik 'Check my follow/like'...")
+            safe_click(check_btn, timeout_ms=8000)
         else:
-            log("Tombol 'Check my follow' maupun form unggah screenshot tidak ditemukan.")
-            save_debug_snapshot(pr_page, "check_my_follow_not_found")
-            return False
+            has_file_input = pr_page.locator("input[type='file']").count() > 0
+            has_upload_btn = find_clickable_by_patterns(pr_page, SELECTORS["upload_screenshot_btn"], timeout_ms=1000) is not None
+            if (has_file_input or has_upload_btn or needs_screenshot_proof(pr_page)) and proof_path:
+                if not upload_screenshot_and_submit(pr_page, proof_path):
+                    return False
+            else:
+                log("Tombol 'Check my follow' maupun form unggah screenshot tidak ditemukan.")
+                save_debug_snapshot(pr_page, "check_my_follow_not_found")
+                return False
 
     log("Menunggu tombol 'Next task' muncul...")
     next_btn = find_clickable_by_patterns(pr_page, SELECTORS["next_task"], timeout_ms=VERIFY_TIMEOUT)
 
     if not next_btn:
         if is_follow_check_cooldown(pr_page):
-            log("Follow terkirim dan masuk antrean pengecekan ('Your follows are being checked').")
+            log("Tugas terkirim dan masuk antrean pengecekan ('Your follows are being checked').")
             handle_cooldown_or_switch_network(pr_page, network_mode, cooldown_seconds)
             return True
 
@@ -2060,14 +2589,13 @@ def verify_follow_and_next_task(
         if check_again_btn:
             log("Tombol berubah jadi 'Check again' (belum terdeteksi). Mencoba 1x lagi...")
             page_delay()
-            check_again_btn.click()
+            safe_click(check_again_btn, timeout_ms=6000)
             next_btn = find_clickable_by_patterns(pr_page, SELECTORS["next_task"], timeout_ms=10000)
 
     if next_btn:
         click_delay()
         log("Klik 'Next task'...")
-        next_btn.scroll_into_view_if_needed()
-        next_btn.click()
+        safe_click(next_btn, timeout_ms=8000)
         page_delay()
         return True
 
@@ -2132,8 +2660,73 @@ def inspect_page(page: Page) -> None:
         pass
 
 
+def get_main_browser_port_file(browser_channel: str = "chrome") -> Path:
+    """Lokasi file DevToolsActivePort untuk profil browser utama."""
+    channel = browser_channel.lower()
+    if sys.platform == "win32":
+        local_app = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
+        mapping = {
+            "chrome": local_app / "Google" / "Chrome" / "User Data" / "DevToolsActivePort",
+            "brave": local_app / "BraveSoftware" / "Brave-Browser" / "User Data" / "DevToolsActivePort",
+            "edge": local_app / "Microsoft" / "Edge" / "User Data" / "DevToolsActivePort",
+        }
+        return mapping.get(channel, mapping["chrome"])
+
+    if sys.platform == "darwin":
+        support = Path.home() / "Library" / "Application Support"
+        mapping = {
+            "chrome": support / "Google" / "Chrome" / "DevToolsActivePort",
+            "brave": support / "BraveSoftware" / "Brave-Browser" / "DevToolsActivePort",
+            "edge": support / "Microsoft Edge" / "DevToolsActivePort",
+        }
+        return mapping.get(channel, mapping["chrome"])
+
+    cfg = Path.home() / ".config"
+    mapping = {
+        "chrome": cfg / "google-chrome" / "DevToolsActivePort",
+        "brave": cfg / "BraveSoftware" / "Brave-Browser" / "DevToolsActivePort",
+        "edge": cfg / "microsoft-edge" / "DevToolsActivePort",
+    }
+    return mapping.get(channel, mapping["chrome"])
+
+
+def parse_devtools_active_port(content: str) -> list[str]:
+    """
+    Parse isi file DevToolsActivePort (baris 1: port, baris 2: /devtools/browser/<id>).
+    Mengembalikan daftar kandidat endpoint CDP yang dicoba berurutan (ws:// dulu lalu http://).
+    """
+    lines = [ln.strip() for ln in content.splitlines() if ln.strip()]
+    if not lines or not lines[0].isdigit():
+        return []
+    port = lines[0]
+    candidates: list[str] = []
+    if len(lines) >= 2 and lines[1].startswith("/"):
+        candidates.append(f"ws://127.0.0.1:{port}{lines[1]}")
+    candidates.append(f"http://127.0.0.1:{port}")
+    return candidates
+
+
+def resolve_cdp_candidates(cdp_url: str, use_main_chrome: bool, browser_channel: str) -> tuple[list[str], Optional[Path]]:
+    """Tentukan daftar endpoint CDP target (baik dari browser utama maupun dari --cdp)."""
+    if not use_main_chrome and cdp_url.lower() != "auto":
+        return ([cdp_url], None)
+
+    port_file = get_main_browser_port_file(browser_channel)
+    if not port_file.exists():
+        return ([], port_file)
+
+    try:
+        raw = port_file.read_text(encoding="utf-8", errors="ignore")
+    except Exception:
+        return ([], port_file)
+
+    return (parse_devtools_active_port(raw), port_file)
+
+
 def run_bot(
     cdp_url: str,
+    use_main_chrome: bool,
+    browser_channel: str,
     network_mode: str,
     speed_mode: str,
     max_tasks: int,
@@ -2149,6 +2742,15 @@ def run_bot(
     if eff_delay_max < eff_delay_min:
         eff_delay_max = eff_delay_min
 
+    cdp_candidates, port_file = resolve_cdp_candidates(cdp_url, use_main_chrome, browser_channel)
+    if not cdp_candidates:
+        log(f"File DevToolsActivePort untuk {browser_channel.upper()} utama belum ditemukan di: {port_file}")
+        log("Aktifkan remote debugging di browser utamamu terlebih dahulu:")
+        log("  1. Buka tab baru -> ketik: chrome://inspect/#remote-debugging")
+        log("  2. Centang 'Allow remote debugging for this browser instance'")
+        log("  3. Jalankan ulang bot ini (jika muncul popup izin di browser, klik Allow).")
+        sys.exit(1)
+
     completed = 0
     skipped = 0
     consecutive_errors = 0
@@ -2157,15 +2759,28 @@ def run_bot(
     dead_task_signatures: set[str] = set()
 
     with sync_playwright() as p:
+        mode_desc = f"{browser_channel} utama (DevToolsActivePort)" if (use_main_chrome or cdp_url.lower() == "auto") else cdp_candidates[0]
         log(
-            f"Menghubungkan ke Chrome DevTools di {cdp_url} "
+            f"Menghubungkan ke {mode_desc} "
             f"(mode: {active_network}, speed: {ACTIVE_SPEED_NAME}, jeda tugas: {eff_delay_min:.2f}-{eff_delay_max:.2f} dtk) ..."
         )
-        try:
-            browser: Browser = p.chromium.connect_over_cdp(cdp_url)
-        except Exception as exc:
-            log(f"Gagal terhubung ke Chrome DevTools ({cdp_url}): {exc}")
-            log("Pastikan Chrome sudah dijalankan lewat start_chrome.bat dengan --remote-debugging-port=9222.")
+        browser: Optional[Browser] = None
+        last_exc: Optional[Exception] = None
+        for endpoint in cdp_candidates:
+            try:
+                log(f"Mencoba koneksi CDP: {endpoint}")
+                browser = p.chromium.connect_over_cdp(endpoint, timeout=15000)
+                break
+            except Exception as exc:
+                last_exc = exc
+                continue
+
+        if browser is None:
+            log(f"Gagal terhubung ke browser DevTools: {last_exc}")
+            if use_main_chrome or cdp_url.lower() == "auto":
+                log("Pastikan jendela browser utamamu sedang terbuka, toggle chrome://inspect/#remote-debugging aktif, dan klik 'Allow' jika muncul konfirmasi di browser.")
+            else:
+                log("Pastikan Chrome sudah dijalankan lewat start_chrome.bat dengan --remote-debugging-port=9222.")
             sys.exit(1)
 
         if not browser.contexts:
@@ -2192,7 +2807,7 @@ def run_bot(
             if has_no_tasks(pr_page) or is_network_not_linked(pr_page):
                 if active_network == "all":
                     switched = False
-                    for check_net in ("ok", "instagram", "tiktok"):
+                    for check_net in ("ok", "max", "instagram", "tiktok"):
                         if get_network_task_count(pr_page, check_net) > 0:
                             if check_net == "ok":
                                 ok_pause_until = 0.0
@@ -2214,11 +2829,13 @@ def run_bot(
                 f"(Selesai: {completed}, Lewati: {skipped}, Mode: {active_network}, Speed: {ACTIVE_SPEED_NAME}) ---"
             )
 
+            social_page: Optional[Page] = None
+            extra_tabs: list[Page] = []
             try:
                 pending_next = find_clickable_by_patterns(pr_page, SELECTORS["next_task"], timeout_ms=150)
                 if pending_next:
                     log("Klik 'Next task'...")
-                    pending_next.click()
+                    safe_click(pending_next, timeout_ms=6000)
                     page_delay()
 
                 result, social_page, expected_platform, expected_action, ok_unavail = start_and_open_social_profile(
@@ -2258,7 +2875,17 @@ def run_bot(
                 action = expected_action if expected_action != "unknown" else "follow"
                 log(f"Target terbuka ({platform}/{action}): {social_page.url}")
 
-                if platform == "ok":
+                if platform == "max":
+                    status, proof_path, active_max_page = follow_max_channel(social_page, context, take_proof=True)
+                    if active_max_page != social_page and active_max_page != pr_page:
+                        extra_tabs.append(active_max_page)
+                    if status == "login_required":
+                        log("Silakan login ke MAX (web.max.ru) di Chrome, lalu tekan Enter di terminal untuk lanjut...")
+                        input()
+                        status, proof_path, active_max_page2 = follow_max_channel(active_max_page, context, take_proof=True)
+                        if active_max_page2 not in (social_page, pr_page) and active_max_page2 not in extra_tabs:
+                            extra_tabs.append(active_max_page2)
+                elif platform == "ok":
                     if expected_action == "unknown" and any(
                         seg in social_page.url.lower() for seg in ("/topic/", "/photo/", "/video/", "/statuses/")
                     ):
@@ -2289,24 +2916,30 @@ def run_bot(
                         status, proof_path = follow_instagram_account(social_page, take_proof=need_proof)
 
                 if not same_tab and not keep_tabs:
-                    try:
-                        social_page.close()
-                    except Exception:
-                        pass
+                    for tab in [social_page, *extra_tabs]:
+                        try:
+                            if tab and tab != pr_page and not tab.is_closed():
+                                tab.close()
+                        except Exception:
+                            pass
                 elif same_tab:
                     pr_page.go_back(wait_until="domcontentloaded")
 
                 if status == "action_blocked":
                     cancel_active_task_completely(pr_page)
                     if platform == "instagram" and active_network == "all":
-                        next_alt = "ok" if get_network_task_count(pr_page, "ok") > 0 else "tiktok"
+                        next_alt = "ok" if get_network_task_count(pr_page, "ok") > 0 else (
+                            "max" if get_network_task_count(pr_page, "max") > 0 else "tiktok"
+                        )
                         log(f"Instagram terkena 'Try Again Later' -> otomatis beralih ke {next_alt} untuk sisa sesi ini.")
                         active_network = next_alt
                         select_network_filter(pr_page, next_alt)
                         consecutive_errors = 0
                         continue
                     if platform == "tiktok" and active_network == "all":
-                        next_alt = "ok" if get_network_task_count(pr_page, "ok") > 0 else "instagram"
+                        next_alt = "ok" if get_network_task_count(pr_page, "ok") > 0 else (
+                            "max" if get_network_task_count(pr_page, "max") > 0 else "instagram"
+                        )
                         log(f"TikTok terkena batas follow -> otomatis beralih ke {next_alt} untuk sisa sesi ini.")
                         active_network = next_alt
                         select_network_filter(pr_page, next_alt)
@@ -2327,7 +2960,9 @@ def run_bot(
                     continue
 
                 if status in ("followed", "already_following", "liked", "already_liked"):
-                    ok = verify_follow_and_next_task(pr_page, active_network, cooldown_seconds, proof_path)
+                    ok = verify_follow_and_next_task(
+                        pr_page, active_network, cooldown_seconds, proof_path, platform=platform
+                    )
                     if ok:
                         completed += 1
                         consecutive_errors = 0
@@ -2364,6 +2999,22 @@ def run_bot(
             except Exception as exc:
                 consecutive_errors += 1
                 log(f"Error tak terduga: {exc}")
+                try:
+                    DEBUG_DIR.mkdir(parents=True, exist_ok=True)
+                    (DEBUG_DIR / "last_error.txt").write_text(
+                        f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {exc}\n\n{traceback.format_exc()}",
+                        encoding="utf-8",
+                    )
+                except Exception:
+                    pass
+                for tab in [social_page, *extra_tabs]:
+                    try:
+                        if tab and tab != pr_page and not tab.is_closed():
+                            save_debug_snapshot(tab, "unexpected_error_target")
+                            if not keep_tabs:
+                                tab.close()
+                    except Exception:
+                        pass
                 save_debug_snapshot(pr_page, "unexpected_error", dump_open_profile_html=True)
                 if consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
                     log("Terlalu banyak error beruntun. Berhenti.")
@@ -2375,14 +3026,29 @@ def run_bot(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Automation tugas Follow Instagram, Follow TikTok, dan Follow/Like OK.ru di pr.social"
+        description="Automation tugas MAX (web.max.ru), OK.ru, Instagram, dan TikTok di pr.social"
     )
-    parser.add_argument("--cdp", default=CDP_URL, help="Endpoint Chrome DevTools (default: http://127.0.0.1:9222)")
+    parser.add_argument(
+        "--cdp",
+        default=CDP_URL,
+        help="Endpoint Chrome DevTools (default: http://127.0.0.1:9222, atau 'auto' untuk browser utama)",
+    )
+    parser.add_argument(
+        "--use-main-chrome",
+        action="store_true",
+        help="Hubungkan ke browser utama lewat DevToolsActivePort (aktifkan dulu chrome://inspect/#remote-debugging)",
+    )
+    parser.add_argument(
+        "--browser",
+        choices=("chrome", "brave", "edge"),
+        default="chrome",
+        help="Browser utama saat --use-main-chrome digunakan (default: chrome)",
+    )
     parser.add_argument(
         "--network",
-        choices=("all", "instagram", "tiktok", "ok"),
+        choices=("all", "max", "ok", "instagram", "tiktok"),
         default="all",
-        help="Pilih jaringan: all (prioritas OK.ru, lalu Instagram & TikTok), ok, instagram, atau tiktok (default: all)",
+        help="Pilih jaringan: all (prioritas OK.ru -> MAX -> Instagram -> TikTok), max, ok, instagram, atau tiktok (default: all)",
     )
     parser.add_argument(
         "--speed",
@@ -2391,7 +3057,7 @@ def main() -> None:
         help="Mode kecepatan: fast (cepat & stabil, default) atau turbo (kecepatan maksimal)",
     )
     parser.add_argument("--max-tasks", type=int, default=0, help="Batas jumlah tugas (0 = sampai habis)")
-    parser.add_argument("--keep-tabs", action="store_true", help="Jangan tutup tab Instagram/TikTok/OK setelah selesai")
+    parser.add_argument("--keep-tabs", action="store_true", help="Jangan tutup tab target setelah selesai")
     parser.add_argument(
         "--cooldown-wait",
         type=int,
@@ -2405,6 +3071,8 @@ def main() -> None:
 
     run_bot(
         cdp_url=args.cdp,
+        use_main_chrome=args.use_main_chrome,
+        browser_channel=args.browser,
         network_mode=args.network,
         speed_mode=args.speed,
         max_tasks=args.max_tasks,
