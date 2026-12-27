@@ -348,6 +348,73 @@ def detect_platform(url: str, fallback_platform: str = "unknown") -> str:
     return fallback_platform
 
 
+# ==========================================
+# CIRCUIT BREAKER (EN/ID/RU)
+# ==========================================
+# Bila tanda pembatasan/checkpoint/captcha muncul, bot berhenti total --
+# tidak pindah jaringan dan tidak memaksa lanjut. Ini pengaman akun,
+# bukan jaminan akun bebas pembatasan.
+CIRCUIT_BREAKER_URL_FRAGMENTS = (
+    "/challenge/",
+    "/checkpoint/",
+    "/captcha",
+    "/accounts/suspended",
+    "/accounts/disabled",
+    "suspicious",
+    "/verify_identity",
+    "/two_factor",
+)
+CIRCUIT_BREAKER_TEXT = re.compile(
+    r"try\s+again\s+later|we\s+limit\s+how\s+often|action\s+blocked|"
+    r"your\s+account\s+has\s+been\s+(temporarily\s+)?(blocked|restricted|suspended|disabled)|"
+    r"suspicious\s+activity|confirm\s+it'?s\s+you|security\s+check|"
+    r"you'?re\s+following\s+too\s+fast|too\s+many\s+attempts|"
+    # Bahasa Indonesia
+    r"coba\s+lagi\s+nanti|kami\s+membatasi\s+seberapa\s+sering|"
+    r"akun\s+(anda|kamu)\s+(telah\s+)?(dibatasi|diblokir|dinonaktifkan)|"
+    r"aktivitas\s+mencurigakan|pemeriksaan\s+keamanan|terlalu\s+cepat\s+mengikuti|"
+    # Русский
+    r"попробуйте\s+позже|мы\s+ограничиваем|подозрительная\s+активность|"
+    r"проверка\s+безопасности|доступ\s+ограничен|"
+    r"аккаунт\s+(временно\s+)?(заблокирован|ограничен)|слишком\s+много\s+попыток",
+    re.IGNORECASE,
+)
+
+
+def detect_circuit_breaker(page: Page) -> Optional[str]:
+    """Kembalikan alasan berhenti bila halaman menunjukkan pembatasan/checkpoint."""
+    try:
+        url = page.url.lower()
+    except Exception:
+        return None
+    for frag in CIRCUIT_BREAKER_URL_FRAGMENTS:
+        if frag in url:
+            return f"URL mengandung '{frag}': {page.url}"
+    try:
+        body = page.locator("body").inner_text(timeout=500)
+    except Exception:
+        return None
+    match = CIRCUIT_BREAKER_TEXT.search(body or "")
+    if match:
+        return f"teks pembatasan terdeteksi: {match.group(0)!r}"
+    return None
+
+
+def connect_over_cdp_compat(playwright, endpoint: str) -> Browser:
+    """connect_over_cdp dengan no_defaults=True bila Playwright mendukungnya.
+
+    no_defaults mencegah Playwright mengubah pengaturan download/viewport
+    bawaan Chrome yang sudah login (penting di Chrome HP). Playwright lama
+    belum punya parameter ini, jadi fallback tanpa parameter tersebut.
+    """
+    try:
+        return playwright.chromium.connect_over_cdp(
+            endpoint, no_defaults=True, timeout=15000
+        )
+    except TypeError:
+        return playwright.chromium.connect_over_cdp(endpoint, timeout=15000)
+
+
 def is_browser_network_error(page: Page) -> bool:
     if page.url.lower().startswith("chrome-error://"):
         return True
@@ -1279,6 +1346,27 @@ def find_open_profile_clickable(page: Page, timeout_ms: int = ACTION_TIMEOUT) ->
 def click_and_capture_social_tab(page: Page, target: Locator, context: BrowserContext) -> Optional[Page]:
     pages_before = list(context.pages)
     url_before = page.url
+
+    # Navigasi URL langsung bila href-nya memang domain sosial tujuan.
+    # Di HP, mengklik link Instagram/TikTok bisa dibajak membuka aplikasi;
+    # goto di tab baru tetap di Chrome. Href redirect pr.social TIDAK
+    # dilewati dengan cara ini (klik tetap dilakukan agar tugas tercatat).
+    try:
+        href = target.get_attribute("href", timeout=800)
+    except Exception:
+        href = None
+    if href and href.startswith("http") and is_social_url(href):
+        try:
+            social_page = context.new_page()
+            social_page.goto(href, wait_until="domcontentloaded", timeout=25000)
+            log(f"Membuka target langsung via URL (tanpa klik link): {href}")
+            return social_page
+        except Exception as exc:
+            log(f"Navigasi URL langsung gagal ({exc}); fallback klik link.")
+            try:
+                social_page.close()
+            except Exception:
+                pass
 
     try:
         with context.expect_page(timeout=8000) as new_page_info:
@@ -2449,6 +2537,21 @@ def _paste_image_via_windows_ctrl_v(pr_page: Page, proof_path: Path) -> bool:
         return False
 
 
+def _proof_file_payload(proof_path: Path) -> dict:
+    """Payload upload mode buffer Playwright.
+
+    Bytes dikirim lewat protokol CDP, bukan file temp, jadi jalur ini tetap
+    bekerja walau bot jalan di namespace lain dari Chrome (mis. Ubuntu proot
+    di Termux vs Chrome Android). Jangan tambahkan isLocal=True di sini.
+    Catatan: event change hasil buffer bernilai isTrusted=false.
+    """
+    return {
+        "name": proof_path.name,
+        "mimeType": "image/png",
+        "buffer": proof_path.read_bytes(),
+    }
+
+
 def upload_screenshot_and_submit(pr_page: Page, proof_path: Path) -> bool:
     """
     Unggah screenshot bukti ke pr.social (dukung input[type=file], file chooser, dan paste Ctrl+V),
@@ -2461,12 +2564,16 @@ def upload_screenshot_and_submit(pr_page: Page, proof_path: Path) -> bool:
     bring_to_front_cdp(pr_page)
     uploaded = False
 
-    # Strategi 1: Langsung set <input type="file">
+    # Strategi 1: Langsung set <input type="file">, mode buffer dulu
+    # (aman lintas namespace proot/Android), fallback path file biasa.
     try:
         file_inputs = pr_page.locator("input[type='file']")
         if file_inputs.count() > 0:
-            log(f"Mengunggah screenshot bukti ({proof_path.name}) via input file...")
-            file_inputs.first.set_input_files(str(proof_path))
+            log(f"Mengunggah screenshot bukti ({proof_path.name}) via input file (buffer)...")
+            try:
+                file_inputs.first.set_input_files(_proof_file_payload(proof_path))
+            except Exception:
+                file_inputs.first.set_input_files(str(proof_path))
             uploaded = True
     except Exception as exc:
         log(f"Gagal set_input_files langsung: {exc}")
@@ -2478,7 +2585,10 @@ def upload_screenshot_and_submit(pr_page: Page, proof_path: Path) -> bool:
             try:
                 with pr_page.expect_file_chooser(timeout=4500) as fc_info:
                     safe_click(upload_btn, timeout_ms=5000)
-                fc_info.value.set_files(str(proof_path))
+                try:
+                    fc_info.value.set_files(_proof_file_payload(proof_path))
+                except Exception:
+                    fc_info.value.set_files(str(proof_path))
                 log(f"Berhasil unggah screenshot bukti ({proof_path.name}) via file chooser.")
                 uploaded = True
             except Exception as exc:
@@ -2769,7 +2879,7 @@ def run_bot(
         for endpoint in cdp_candidates:
             try:
                 log(f"Mencoba koneksi CDP: {endpoint}")
-                browser = p.chromium.connect_over_cdp(endpoint, timeout=15000)
+                browser = connect_over_cdp_compat(p, endpoint)
                 break
             except Exception as exc:
                 last_exc = exc
@@ -2803,6 +2913,11 @@ def run_bot(
                 break
 
             dismiss_broken_link_modal_if_open(pr_page, timeout_ms=120)
+
+            breaker = detect_circuit_breaker(pr_page)
+            if breaker:
+                log(f"CIRCUIT BREAKER di pr.social: {breaker}. Bot berhenti demi keamanan akun.")
+                break
 
             if has_no_tasks(pr_page) or is_network_not_linked(pr_page):
                 if active_network == "all":
@@ -2874,6 +2989,18 @@ def run_bot(
                 platform = detect_platform(social_page.url, fallback_platform=expected_platform)
                 action = expected_action if expected_action != "unknown" else "follow"
                 log(f"Target terbuka ({platform}/{action}): {social_page.url}")
+
+                breaker = detect_circuit_breaker(social_page)
+                if breaker:
+                    log(f"CIRCUIT BREAKER di {platform}: {breaker}. Bot berhenti demi keamanan akun.")
+                    cancel_active_task_completely(pr_page)
+                    if not same_tab and not keep_tabs:
+                        try:
+                            if not social_page.is_closed():
+                                social_page.close()
+                        except Exception:
+                            pass
+                    break
 
                 if platform == "max":
                     status, proof_path, active_max_page = follow_max_channel(social_page, context, take_proof=True)
