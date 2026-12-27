@@ -1,5 +1,6 @@
 # Virtual environment
 .venv/
+.venv-ubuntu/
 venv/
 
 # Chrome profile & login sessions (JANGAN pernah di-push)
